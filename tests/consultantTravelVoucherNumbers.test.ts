@@ -107,9 +107,9 @@ runTest("Travel schedules expose EV/PV numbers for payable old entries", () => {
     (snapshot) => snapshot.financialYearName === "2026-2027",
   );
   assert.ok(fy2026, "FY 2026-2027 travel schedule should be generated");
-  const month = findTravelMonth(fy2026, "Seaside", "2026-04");
-  assert.equal(month.expenseVoucherNo, "EV-202604-SEASIDE");
-  assert.equal(month.paymentVoucherNo, "PV-202604-SEASIDE");
+  const month = findTravelMonth(fy2026, "John Finance", "2026-04");
+  assert.equal(month.expenseVoucherNo, "EV-202604-JOHNFINANCE");
+  assert.equal(month.paymentVoucherNo, "PV-202604-JOHNFINANCE");
 });
 
 runTest("Persisted travel vouchers include voucher numbers", () => {
@@ -117,9 +117,9 @@ runTest("Persisted travel vouchers include voucher numbers", () => {
     (snapshot) => snapshot.financialYearName === "2026-2027",
   );
   assert.ok(fy2026, "Persisted travel vouchers should include FY 2026-2027");
-  const month = findTravelMonth(fy2026, "Seaside", "2026-04");
-  assert.equal(month.expenseVoucherNo, "EV-202604-SEASIDE");
-  assert.equal(month.paymentVoucherNo, "PV-202604-SEASIDE");
+  const month = findTravelMonth(fy2026, "John Finance", "2026-04");
+  assert.equal(month.expenseVoucherNo, "EV-202604-JOHNFINANCE");
+  assert.equal(month.paymentVoucherNo, "PV-202604-JOHNFINANCE");
 });
 
 runTest("Travel voucher mapping normalization accepts standalone object data", () => {

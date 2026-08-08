@@ -6,15 +6,18 @@
   "scripts": {
     "dev": "vite",
     "dev:backend": "node server.cjs",
+    "dev:all": "concurrently -k -n web,api -c cyan,magenta \"npm:dev\" \"npm:dev:backend\"",
     "dev:ollama-extractor": "node server.ollama.cjs",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "node --experimental-strip-types tests/donorRules.test.ts && node --experimental-strip-types tests/donationRules.test.ts && node --experimental-strip-types tests/form10bdRules.test.ts && node --experimental-strip-types tests/postLoginNavigation.test.ts && node --experimental-strip-types tests/rentDummyData.test.ts && node --experimental-strip-types tests/consultantTravelVoucherNumbers.test.ts && node --experimental-strip-types tests/voucherDummyData.test.ts && node --experimental-strip-types tests/cashFlowVoucherRows.test.ts && node --experimental-strip-types tests/githubPagesDeploy.test.ts"
+    "test": "node --experimental-strip-types tests/donorRules.test.ts && node --experimental-strip-types tests/donationRules.test.ts && node --experimental-strip-types tests/form10bdRules.test.ts && node --experimental-strip-types tests/postLoginNavigation.test.ts && node --experimental-strip-types tests/rentDummyData.test.ts && node --experimental-strip-types tests/consultantTravelVoucherNumbers.test.ts && node --experimental-strip-types tests/voucherDummyData.test.ts && node --experimental-strip-types tests/cashFlowVoucherRows.test.ts && node --experimental-strip-types tests/scheduleTds.test.ts && node --experimental-strip-types tests/aiExtraction.test.ts && node --experimental-strip-types tests/travelVoucher.test.ts && node --experimental-strip-types tests/githubPagesDeploy.test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.115.0",
     "@tailwindcss/vite": "^4.2.0",
     "clsx": "^2.1.1",
+    "concurrently": "^10.0.4",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",

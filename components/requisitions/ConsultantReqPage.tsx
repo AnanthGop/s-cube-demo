@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { AI_ENABLED } from "../../src/config/aiEnabled";
 import { CompactDatePicker } from "../shared/CompactDatePicker";
 import { RequisitionDetailsDrawer } from "./RequisitionDetailsDrawer";
 import {
@@ -194,7 +195,9 @@ export const ConsultantReqPage: React.FC<ConsultantReqPageProps> = ({
   const [filterVendor, setFilterVendor] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
   const [currentFile, setCurrentFile] = useState<File | null>(null);
-  const [aiProvider, setAiProvider] = useState<"openai" | "ollama">("openai");
+  const [aiProvider, setAiProvider] = useState<"claude" | "openai" | "ollama">(
+    "claude",
+  );
   const [bankDetailsForm, setBankDetailsForm] = useState<BankDetailsParts>(
     emptyBankDetails(),
   );
@@ -295,11 +298,13 @@ export const ConsultantReqPage: React.FC<ConsultantReqPageProps> = ({
       const formData = new FormData();
       formData.append("pdf", currentFile);
       const providerLabel =
-        aiProvider === "ollama" ? "Ollama (local)" : "OpenAI API";
+        aiProvider === "ollama" ? "Ollama (local)"
+        : aiProvider === "claude" ? "Claude API"
+        : "OpenAI API";
       const extractionUrl =
         aiProvider === "ollama" ?
           `http://localhost:3002/api/extract-consultant-data-ollama?t=${Date.now()}`
-        : `/api/extract-consultant-data-v2?t=${Date.now()}`;
+        : `/api/extract-consultant-data-v2?provider=${aiProvider}&t=${Date.now()}`;
 
       const response = await fetch(extractionUrl, {
         method: "POST",
@@ -953,16 +958,20 @@ export const ConsultantReqPage: React.FC<ConsultantReqPageProps> = ({
                       📎 {formData.attachments}
                     </div>
                   )}
-                  {currentFile && (
+                  {currentFile && AI_ENABLED && (
                     <div className="flex flex-wrap items-center gap-3">
                       <select
                         value={aiProvider}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const v = e.target.value;
                           setAiProvider(
-                            e.target.value === "ollama" ? "ollama" : "openai",
-                          )
-                        }
+                            v === "ollama" ? "ollama"
+                            : v === "openai" ? "openai"
+                            : "claude",
+                          );
+                        }}
                         className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold outline-none focus:ring-2 focus:ring-brand-500/30">
+                        <option value="claude">Claude API</option>
                         <option value="openai">OpenAI API</option>
                         <option value="ollama">Ollama (local)</option>
                       </select>

@@ -1,4 +1,6 @@
 import type { RentEntry } from "./rentTypes";
+import { parseScheduleDate as parseDate } from "./scheduleDateUtils.ts";
+import { resolveFyTds } from "./tdsSchedule.ts";
 
 export interface FinancialYearItem {
   id?: number | string;
@@ -47,23 +49,6 @@ export interface TDSItem {
   status?: string;
 }
 
-const parseDate = (raw: string | undefined): Date | null => {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const d = new Date(`${value}T00:00:00`);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  const match = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (!match) return null;
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]);
-  const d = new Date(year, month - 1, day);
-  if (Number.isNaN(d.getTime())) return null;
-  return d;
-};
-
 const monthStart = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), 1);
 
@@ -87,38 +72,6 @@ const normalizeStatus = (value: string | undefined) =>
 const isActiveFinancialYear = (fy: FinancialYearItem) => {
   const status = normalizeStatus(fy.status);
   return status === "open" || status === "active";
-};
-
-const isActiveTdsRule = (rule: TDSItem) => {
-  const status = normalizeStatus(rule.status);
-  return status === "" || status === "active" || status === "open";
-};
-
-const findRentLandAndBuildingRule = (
-  fyName: string,
-  tdsRules: TDSItem[],
-): { rate: number; threshold: number } | null => {
-  const normalizedFy = String(fyName || "").trim();
-  const candidates = tdsRules.filter((rule) => {
-    if (!isActiveTdsRule(rule)) return false;
-    const type = normalizeStatus(rule.type);
-    const isRentLand =
-      type.includes("rent") &&
-      (type.includes("land") ||
-        type.includes("bldg") ||
-        type.includes("building"));
-    if (!isRentLand) return false;
-    return String(rule.fy || "").trim() === normalizedFy;
-  });
-  if (candidates.length === 0) return null;
-  const preferred = candidates.find((r) =>
-    normalizeStatus(r.type).includes("rent of land and building"),
-  );
-  const picked = preferred || candidates[0];
-  const rate = Number(picked.rate || 0);
-  const threshold = Number(picked.threshold || 0);
-  if (!Number.isFinite(rate) || !Number.isFinite(threshold)) return null;
-  return { rate, threshold };
 };
 
 const isActiveRentEntry = (entry: RentEntry) => {
@@ -263,14 +216,16 @@ export const buildRentVoucherSnapshots = (
           const annualTotal = roundAmount(
             monthlyBase.reduce((acc, row) => acc + row.amount, 0),
           );
-          const tdsRule = findRentLandAndBuildingRule(
-            String(fy.name || ""),
+          // Per-FY rule: if this FY's total crosses the 194I threshold, TDS
+          // applies for the whole FY. Rate = the landlord record's own `tds`
+          // when set, else the FY rule / statutory default.
+          const tds = resolveFyTds({
+            fyName: String(fy.name || ""),
+            fyTotal: annualTotal,
+            section: "194I",
+            recordRate: Number(entries[0]?.tds),
             tdsRules,
-          );
-          const applyTds =
-            !!tdsRule &&
-            annualTotal > Number(tdsRule.threshold || 0) &&
-            tdsRule.rate > 0;
+          });
 
           const monthlyDetails = monthlyBase.map((row) => {
             const voucherNumbers =
@@ -288,10 +243,10 @@ export const buildRentVoucherSnapshots = (
                   ),
                 }
               : {};
-            if (!applyTds || row.amount <= 0) {
+            if (!tds.applies || row.amount <= 0) {
               return { ...row, ...voucherNumbers };
             }
-            const tdsAmount = roundAmount((row.amount * tdsRule.rate) / 100);
+            const tdsAmount = roundAmount((row.amount * tds.rate) / 100);
             return {
               ...row,
               ...voucherNumbers,

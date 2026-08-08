@@ -1,0 +1,36 @@
+[
+  {
+    "id": 1001,
+    "fdId": 101,
+    "calculationDate": "2024-03-31",
+    "beginningBalance": 5000000,
+    "dailyInterest": 0,
+    "endingBalance": 5355000,
+    "interestEarned": 355000,
+    "interestPaid": 355000,
+    "tdsAmount": 35500,
+    "netInterest": 319500,
+    "paymentReceived": true,
+    "interestType": "CUMULATIVE",
+    "rowKind": "PERIODIC",
+    "dayNumber": 366,
+    "isPaymentDate": true
+  },
+  {
+    "id": 1002,
+    "fdId": 102,
+    "calculationDate": "2024-04-15",
+    "beginningBalance": 10000000,
+    "dailyInterest": 0,
+    "endingBalance": 10000000,
+    "interestEarned": 187500,
+    "interestPaid": 187500,
+    "tdsAmount": 18750,
+    "netInterest": 168750,
+    "paymentReceived": true,
+    "interestType": "SIMPLE",
+    "rowKind": "PERIODIC",
+    "dayNumber": 91,
+    "isPaymentDate": true
+  }
+]

@@ -25,6 +25,9 @@ export interface MonthlyVoucherDetail {
   amount: number;
   expenseVoucherNo?: string;
   paymentVoucherNo?: string;
+  approved?: string;
+  expenseVoucherCreated?: string;
+  paymentVoucherCreated?: string;
 }
 
 export interface TravelVoucherSummary {
@@ -207,6 +210,55 @@ export const buildTravelVoucherNo = (
     .replace(/^SANDHYA$/, "SEASIDE")
     .replace(/^ANANTH$/, "ALPHA");
   return `${type}-${monthKey.replace("-", "")}-${clean}`;
+};
+
+/** Merge approval/voucher-created flags from persisted data into freshly-computed snapshots. */
+export const mergeTravelApprovalFlags = (
+  computed: TravelVoucherSnapshot[],
+  persisted: TravelVoucherSnapshot[],
+): TravelVoucherSnapshot[] => {
+  if (!persisted.length) return computed;
+  // Build fast lookup: fyId -> employeeName -> monthKey -> flags
+  const lookup = new Map<
+    string,
+    Map<string, Map<string, Partial<MonthlyVoucherDetail>>>
+  >();
+  persisted.forEach((snap) => {
+    const fyMap = new Map<string, Map<string, Partial<MonthlyVoucherDetail>>>();
+    (snap.employees || []).forEach((e) => {
+      const monthMap = new Map<string, Partial<MonthlyVoucherDetail>>();
+      (e.monthlyDetails || []).forEach((d) => {
+        if (d.approved || d.expenseVoucherCreated || d.paymentVoucherCreated) {
+          monthMap.set(d.monthKey, {
+            approved: d.approved,
+            expenseVoucherCreated: d.expenseVoucherCreated,
+            paymentVoucherCreated: d.paymentVoucherCreated,
+          });
+        }
+      });
+      if (monthMap.size > 0) fyMap.set(e.employeeName, monthMap);
+    });
+    if (fyMap.size > 0) lookup.set(snap.financialYearId, fyMap);
+  });
+  if (!lookup.size) return computed;
+  return computed.map((snap) => {
+    const fyMap = lookup.get(snap.financialYearId);
+    if (!fyMap) return snap;
+    return {
+      ...snap,
+      employees: snap.employees.map((e) => {
+        const monthMap = fyMap.get(e.employeeName);
+        if (!monthMap) return e;
+        return {
+          ...e,
+          monthlyDetails: e.monthlyDetails.map((d) => {
+            const flags = monthMap.get(d.monthKey);
+            return flags ? { ...d, ...flags } : d;
+          }),
+        };
+      }),
+    };
+  });
 };
 
 export const buildTravelVoucherSnapshots = (

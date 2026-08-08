@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "institutionType": "BANKS",
+    "institutionName": "State Bank of India",
+    "branchName": "Nariman Point",
+    "city": "Mumbai",
+    "tanNumber": "MUMS12345B"
+  },
+  {
+    "id": 2,
+    "institutionType": "BANKS",
+    "institutionName": "HDFC Bank",
+    "branchName": "Koramangala",
+    "city": "Bengaluru",
+    "tanNumber": "BLRH54321A"
+  },
+  {
+    "id": 3,
+    "institutionType": "INSTITUTIONS",
+    "institutionName": "HDFC Limited",
+    "branchName": "Churchgate",
+    "city": "Mumbai",
+    "tanNumber": "MUMH98765C"
+  }
+]

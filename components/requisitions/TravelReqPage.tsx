@@ -395,6 +395,22 @@ export const TravelReqPage: React.FC<TravelReqPageProps> = ({
       return;
     }
 
+    // Warn (but don't hard-block) on zero-value requisitions — these produce no
+    // vouchers, and silently-saved zero rows are the source of "no value" entries.
+    const requisitionTotal =
+      Number(formData.travelAmount || 0) +
+      Number(formData.perDiemAmount || 0) +
+      Number(formData.lodgingCost || 0) +
+      Number(formData.localConveyance || 0);
+    if (
+      requisitionTotal <= 0 &&
+      !window.confirm(
+        "This travel requisition has a total value of ₹0, so no vouchers will be generated for it. Save anyway?",
+      )
+    ) {
+      return;
+    }
+
     const normalized: TravelRequisition = {
       ...formData,
       id: editingId || formData.id,
@@ -1309,12 +1325,10 @@ export const TravelReqPage: React.FC<TravelReqPageProps> = ({
                     ).toLocaleString()}
                   </td>
                   <td className="px-6 py-4 text-xs font-semibold">
-                    {(
-                      entry.status === "Pending" ||
-                      entry.status === "Expense Pending"
-                    ) ?
-                      <span className="text-slate-400">—</span>
-                    : <button
+                    {(entry.status === "Approved" ||
+                      entry.expenseVoucherCreated === "Y") &&
+                    getVoucherAmount("Expense Voucher", entry) > 0 ?
+                      <button
                         onClick={() =>
                           setSelectedVoucher({
                             voucherType: "Expense Voucher",
@@ -1326,15 +1340,13 @@ export const TravelReqPage: React.FC<TravelReqPageProps> = ({
                         className="text-left text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline underline-offset-2">
                         {buildVoucherRef("EV", entry.id)}
                       </button>
-                    }
+                    : <span className="text-slate-400">—</span>}
                   </td>
                   <td className="px-6 py-4 text-xs font-semibold">
-                    {(
-                      entry.status === "Pending" ||
-                      entry.status === "Expense Pending"
-                    ) ?
-                      <span className="text-slate-400">—</span>
-                    : <button
+                    {(entry.status === "Approved" ||
+                      entry.expenseVoucherCreated === "Y") &&
+                    getVoucherAmount("Per Diem Voucher", entry) > 0 ?
+                      <button
                         onClick={() =>
                           setSelectedVoucher({
                             voucherType: "Per Diem Voucher",
@@ -1346,18 +1358,18 @@ export const TravelReqPage: React.FC<TravelReqPageProps> = ({
                         className="text-left text-violet-600 hover:text-violet-800 dark:text-violet-400 dark:hover:text-violet-300 underline underline-offset-2">
                         {buildVoucherRef("PDV", entry.id)}
                       </button>
-                    }
+                    : <span className="text-slate-400">—</span>}
                   </td>
                   <td className="px-6 py-4 text-xs font-semibold">
-                    {(
-                      entry.status === "Pending" ||
-                      entry.status === "Expense Pending" ||
-                      // Expense-Pending approval path: hide PV until explicitly created
-                      (entry.expenseVoucherCreated === "Y" &&
-                        entry.paymentVoucherCreated !== "Y")
-                    ) ?
-                      <span className="text-slate-400">—</span>
-                    : <div className="flex flex-col gap-1">
+                    {(entry.status === "Approved" ||
+                      entry.paymentVoucherCreated === "Y") &&
+                    // Expense-Pending approval path: hide PV until explicitly created
+                    !(
+                      entry.expenseVoucherCreated === "Y" &&
+                      entry.paymentVoucherCreated !== "Y"
+                    ) &&
+                    getVoucherAmount("Payment Voucher", entry) > 0 ?
+                      <div className="flex flex-col gap-1">
                         {getPaymentVoucherItems(entry).map((item) => (
                           <button
                             key={item.voucherNo}
@@ -1376,7 +1388,7 @@ export const TravelReqPage: React.FC<TravelReqPageProps> = ({
                           </button>
                         ))}
                       </div>
-                    }
+                    : <span className="text-slate-400">—</span>}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span

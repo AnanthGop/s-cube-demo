@@ -92,7 +92,14 @@ interface RentEntry {
 interface ApproveExpenseVoucherPageProps {
   themeColor?: string;
   data?: ExpenseVoucherRow[];
-  onCreateExpenseVoucher?: (reqId: string, sourceType: string) => void;
+  onCreateExpenseVoucher?: (
+    reqId: string,
+    sourceType: string,
+    options?: { createPaymentVoucher?: boolean; remarks?: string },
+  ) => void;
+  onRejectVoucher?: (reqId: string, remarks: string) => void;
+  onResetVoucher?: (reqId: string) => void;
+  onEditVoucher?: (reqId: string, updatedRow: ExpenseVoucherRow) => void;
   consultantData?: ConsultantData[];
   rentData?: RentEntry[];
   travelData?: TravelData[];
@@ -125,6 +132,9 @@ export const ApproveExpenseVoucherPage: React.FC<
   themeColor = "brand-600",
   data = [],
   onCreateExpenseVoucher,
+  onRejectVoucher,
+  onResetVoucher,
+  onEditVoucher,
   consultantData = [],
   rentData = [],
   travelData = [],
@@ -247,6 +257,10 @@ export const ApproveExpenseVoucherPage: React.FC<
       onCreateExpenseVoucher(
         createVoucherModal.reqId,
         createVoucherModal.sourceType,
+        {
+          createPaymentVoucher: createVoucherModal.createPaymentVoucher,
+          remarks: createVoucherModal.remarks,
+        },
       );
     }
     setCreateVoucherModal(null);
@@ -258,14 +272,12 @@ export const ApproveExpenseVoucherPage: React.FC<
 
   const confirmReject = () => {
     if (!rejectModal || !rejectModal.remarks.trim()) return;
-    console.log(`Rejecting expense voucher for ${rejectModal.reqId}`);
-    // TODO: Implement reject logic
+    onRejectVoucher?.(rejectModal.reqId, rejectModal.remarks);
     setRejectModal(null);
   };
 
   const handleReset = (reqId: string) => {
-    console.log(`Resetting ${reqId}`);
-    // TODO: Implement reset logic
+    onResetVoucher?.(reqId);
   };
 
   const openEdit = (row: ExpenseVoucherRow) => {
@@ -283,8 +295,7 @@ export const ApproveExpenseVoucherPage: React.FC<
 
   const saveEdit = () => {
     if (!editModal) return;
-    console.log("Saving changes:", editModal.draft);
-    // TODO: Implement save logic to update the data
+    onEditVoucher?.(editModal.row.reqId, editModal.draft);
     setEditModal(null);
   };
 

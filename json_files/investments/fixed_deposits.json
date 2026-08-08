@@ -1,0 +1,38 @@
+[
+  {
+    "id": 101,
+    "fdNumber": "SBI-FD-2023-001",
+    "investmentType": "BANKS",
+    "fundType": "General Fund",
+    "bankName": "State Bank of India",
+    "bankBranch": "Nariman Point",
+    "bankTAN": "MUMS12345B",
+    "startDate": "2023-04-01",
+    "endDate": "2024-03-31",
+    "principalAmount": 5000000,
+    "rateOfInterest": 7.1,
+    "interestType": "CUMULATIVE",
+    "frequency": "MATURITY",
+    "status": "MATURED",
+    "approvalStatus": "APPROVED",
+    "institutionId": 1
+  },
+  {
+    "id": 102,
+    "fdNumber": "HDFC-FD-2024-002",
+    "investmentType": "BANKS",
+    "fundType": "Infrastructure Fund",
+    "bankName": "HDFC Bank",
+    "bankBranch": "Koramangala",
+    "bankTAN": "BLRH54321A",
+    "startDate": "2024-01-15",
+    "endDate": "2025-01-15",
+    "principalAmount": 10000000,
+    "rateOfInterest": 7.5,
+    "interestType": "SIMPLE",
+    "frequency": "QUARTERLY",
+    "status": "ACTIVE",
+    "approvalStatus": "APPROVED",
+    "institutionId": 2
+  }
+]

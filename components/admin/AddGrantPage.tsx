@@ -15,6 +15,7 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
+import { AI_ENABLED } from "../../src/config/aiEnabled";
 import { CompactDatePicker } from "../shared/CompactDatePicker";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -161,6 +162,9 @@ const AttachmentTab: React.FC<AttachTabProps> = ({
   const fileRef = useRef<HTMLInputElement>(null);
   const [isExtracting, setIsExtracting] = useState(false);
   const [currentFile, setCurrentFile] = useState<File | null>(null);
+  const [aiProvider, setAiProvider] = useState<"claude" | "openai" | "ollama">(
+    "claude",
+  );
 
   const openAdd = () => {
     setEditId(null);
@@ -223,13 +227,32 @@ const AttachmentTab: React.FC<AttachTabProps> = ({
       const formData = new FormData();
       formData.append("pdf", currentFile);
 
-      const response = await fetch("/api/extract-grant-data", {
+      // Ollama runs on the separate local extractor (port 3002); Claude/OpenAI
+      // go through the relative /api proxy to the main backend (port 3001).
+      const extractionUrl =
+        aiProvider === "ollama" ?
+          `http://localhost:3002/api/extract-grant-data-ollama?t=${Date.now()}`
+        : `/api/extract-grant-data?provider=${aiProvider}`;
+
+      const response = await fetch(extractionUrl, {
         method: "POST",
         body: formData,
       });
 
       if (!response.ok) {
-        throw new Error("Failed to extract data from PDF");
+        const errorText = await response.text();
+        let backendMessage = errorText;
+        try {
+          const parsed = JSON.parse(errorText);
+          backendMessage =
+            parsed.details ? `${parsed.error || "Error"}: ${parsed.details}`
+            : parsed.error || errorText;
+        } catch (_err) {
+          // keep raw text
+        }
+        throw new Error(
+          backendMessage || `Failed to extract data from PDF (${response.status})`,
+        );
       }
 
       const extractedData = await response.json();
@@ -240,7 +263,7 @@ const AttachmentTab: React.FC<AttachTabProps> = ({
     } catch (error) {
       console.error("PDF extraction error:", error);
       alert(
-        "❌ Failed to extract data from PDF. Please ensure the file is a valid MOU document and try again.",
+        `❌ Failed to extract data from PDF.\n\n${error instanceof Error ? error.message : "Please ensure the file is a valid MOU document and try again."}`,
       );
     } finally {
       setIsExtracting(false);
@@ -485,22 +508,40 @@ const AttachmentTab: React.FC<AttachTabProps> = ({
                     </button>
                   )}
                 </div>
-                {isMOUTab &&
+                {AI_ENABLED &&
+                  isMOUTab &&
                   form.fileName &&
                   currentFile &&
                   form.fileType === "application/pdf" && (
-                    <button
-                      type="button"
-                      onClick={handleExtractPDFData}
-                      disabled={isExtracting}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white text-xs font-black uppercase tracking-wide transition shadow-lg disabled:opacity-50 disabled:cursor-not-allowed">
-                      {isExtracting ?
-                        <>
-                          <div className="animate-spin rounded-full h-3 w-3 border-2 border-white border-t-transparent" />
-                          Extracting...
-                        </>
-                      : <>✨ Use AI to read this file</>}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <select
+                        value={aiProvider}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setAiProvider(
+                            v === "openai" ? "openai"
+                            : v === "ollama" ? "ollama"
+                            : "claude",
+                          );
+                        }}
+                        className="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-semibold outline-none focus:ring-2 focus:ring-brand-500/30">
+                        <option value="claude">Claude API</option>
+                        <option value="openai">OpenAI API</option>
+                        <option value="ollama">Ollama (local)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleExtractPDFData}
+                        disabled={isExtracting}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white text-xs font-black uppercase tracking-wide transition shadow-lg disabled:opacity-50 disabled:cursor-not-allowed">
+                        {isExtracting ?
+                          <>
+                            <div className="animate-spin rounded-full h-3 w-3 border-2 border-white border-t-transparent" />
+                            Extracting...
+                          </>
+                        : <>✨ Use AI to read this file</>}
+                      </button>
+                    </div>
                   )}
               </div>
               <input

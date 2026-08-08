@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { Printer, X } from "lucide-react";
 import { CompactDatePicker } from "../shared/CompactDatePicker";
+import type { CanonicalVoucher } from "../../src/types/voucher";
+import { mintVoucherNo } from "../../src/services/voucherNumber";
 
 interface FundType {
   id: number;
@@ -21,9 +23,16 @@ interface Location {
   date: string;
 }
 
+// A ledger is either a plain name or a party-account object carrying the
+// isPartyAccount flag (and further party details, unused by this form).
+type LedgerEntry = string | { name: string; isPartyAccount?: boolean };
+
+const ledgerName = (l: LedgerEntry): string =>
+  typeof l === "string" ? l : l.name;
+
 interface ChartOfAccountsGroup {
   name: string;
-  ledgers: string[];
+  ledgers: LedgerEntry[];
 }
 
 interface ChartOfAccounts {
@@ -50,23 +59,9 @@ interface CreateVoucherProps {
   onUpdate?: (data: VoucherEntry[]) => void | Promise<void>;
 }
 
-interface VoucherEntry {
-  id: string;
-  voucherDate: string;
-  location: string;
-  partyName: string;
-  fundType: string;
-  expenseType: string;
-  ledgerAccount: string;
-  invoiceNo: string;
-  invoiceDate: string;
-  amountBeforeGST: number;
-  gstAmount: number;
-  totalInvoiceAmount: number;
-  tdsAmount: number;
-  netAmountPayable: number;
-  narration: string;
-}
+// Unified with the canonical voucher model so capture, approval, payment and
+// the Receipts & Payments report all share one shape.
+type VoucherEntry = CanonicalVoucher;
 
 export const CreateVoucher: React.FC<CreateVoucherProps> = ({
   type,
@@ -84,23 +79,22 @@ export const CreateVoucher: React.FC<CreateVoucherProps> = ({
   // Get active locations
   const activeLocations = locationsList.filter((l) => l.status === "Active");
 
-  // Get expense ledgers from chart of accounts
-  const expenseLedgers =
-    chartOfAccounts
-      .find((coa) => coa.master === "Expenditure")
-      ?.groups.flatMap((group) =>
-        group.ledgers.map((l) => (typeof l === "string" ? l : l.name)),
-      ) || [];
+  // Expense types are the groups under the "Expenditure" master; the ledgers of
+  // the selected group drive the Ledger Account dropdown.
+  const expenditureGroups =
+    chartOfAccounts.find((coa) => coa.master === "Expenditure")?.groups ?? [];
+  const expenseTypeOptions = expenditureGroups.map((group) => group.name);
+  const expenseLedgers = expenditureGroups.flatMap((group) =>
+    group.ledgers.map(ledgerName),
+  );
 
-  // Get sundry creditors from chart of accounts (party names)
-  const sundryCreditors =
-    chartOfAccounts
-      .find((coa) => coa.master === "Liabilities")
-      ?.groups.find((group) => group.name === "Sundry Creditors")
-      ?.ledgers.map((l) => (typeof l === "string" ? l : l.name)) || [];
-
-  // Expense type options
-  const expenseTypeOptions = ["Fixed Asset Purchase", "Expenses"];
+  // Party names come from every ledger flagged as a party account anywhere in
+  // the chart of accounts, regardless of which master/group it sits under.
+  const partyAccounts = chartOfAccounts
+    .flatMap((coa) => coa.groups ?? [])
+    .flatMap((group) => group.ledgers ?? [])
+    .filter((l) => typeof l !== "string" && !!l.isPartyAccount)
+    .map(ledgerName);
 
   // Date conversion utilities
   const convertToInputFormat = (date: string): string => {
@@ -151,14 +145,10 @@ export const CreateVoucher: React.FC<CreateVoucherProps> = ({
   const handleAddNew = () => {
     setViewMode("form");
     setEditingId(null);
-    // Generate proper voucher number based on type
-    const prefix = type === "Expense" ? "EV" : "BV";
-    const maxId = vouchers.reduce((max, v) => {
-      const num = parseInt(v.id.replace(/\D/g, ""), 10);
-      return num > max ? num : max;
-    }, 0);
+    // The canonical voucher number is minted on save, once the voucher date
+    // (which supplies the YYYYMM segment) has been entered — see handleSave.
     setFormData({
-      id: `${prefix}-${String(maxId + 1).padStart(3, "0")}`,
+      id: "",
       voucherDate: "",
       location: "",
       partyName: "",
@@ -198,9 +188,26 @@ export const CreateVoucher: React.FC<CreateVoucherProps> = ({
 
   const handleSave = async () => {
     // Convert dates back to display format before saving
-    const dataToSave = {
+    const displayVoucherDate = convertToDisplayFormat(formData.voucherDate);
+    // Mint the canonical id (EV-YYYYMM-#### / PV-YYYYMM-####) for new vouchers;
+    // keep the existing id when editing.
+    const prefix = type === "Expense" ? "EV" : "PV";
+    const voucherId =
+      editingId || formData.id ?
+        formData.id
+      : mintVoucherNo(
+          prefix,
+          displayVoucherDate,
+          vouchers.map((v) => v.id),
+        );
+
+    const dataToSave: VoucherEntry = {
       ...formData,
-      voucherDate: convertToDisplayFormat(formData.voucherDate),
+      id: voucherId,
+      voucherType: type,
+      sourceType: "Manual",
+      status: formData.status || "Captured",
+      voucherDate: displayVoucherDate,
       invoiceDate: convertToDisplayFormat(formData.invoiceDate),
     };
 
@@ -223,21 +230,33 @@ export const CreateVoucher: React.FC<CreateVoucherProps> = ({
     setEditingId(null);
   };
 
-  // Helper function to get filtered ledger accounts for the selected party
+  // Helper function to get filtered ledger accounts for the selected expense
+  // type (Expenditure group) and party.
   const getFilteredLedgerAccounts = (): string[] => {
-    // If no party is selected, show all expense ledgers
-    if (!formData.partyName || mappingData.length === 0) {
-      return expenseLedgers;
+    // Base set = ledgers of the selected Expense Type group; fall back to every
+    // Expenditure ledger when no type has been picked yet.
+    const selectedGroup = expenditureGroups.find(
+      (group) => group.name === formData.expenseType,
+    );
+    const base =
+      formData.expenseType ?
+        (selectedGroup?.ledgers ?? []).map(ledgerName)
+      : expenseLedgers;
+
+    // Narrow further by the party -> ledger mapping when the chosen party has any.
+    if (formData.partyName && mappingData.length > 0) {
+      const mappedLedgers = mappingData
+        .filter((m) => m.partyAccount === formData.partyName)
+        .map((m) => m.ledgerAccount);
+      if (mappedLedgers.length > 0) {
+        const narrowed = base.filter((l) => mappedLedgers.includes(l));
+        // Keep the mapping restriction only when it leaves valid options,
+        // otherwise show the full group so the field is never empty.
+        return narrowed.length > 0 ? narrowed : base;
+      }
     }
 
-    // Get all mapped ledger accounts for the selected party
-    const mappedLedgers = mappingData
-      .filter((m) => m.partyAccount === formData.partyName)
-      .map((m) => m.ledgerAccount);
-
-    // If mappings exist for this party, show only those ledgers
-    // Otherwise, show all expense ledgers
-    return mappedLedgers.length > 0 ? mappedLedgers : expenseLedgers;
+    return base;
   };
 
   const updateFormField = (
@@ -247,8 +266,12 @@ export const CreateVoucher: React.FC<CreateVoucherProps> = ({
     setFormData((prev) => {
       const updated = { ...prev, [field]: value };
 
-      // Clear ledger account when party changes (user must manually select)
-      if (field === "partyName" && typeof value === "string") {
+      // Clear ledger account when party or expense type changes, since the set
+      // of valid ledgers changes (user must re-select).
+      if (
+        (field === "partyName" || field === "expenseType") &&
+        typeof value === "string"
+      ) {
         updated.ledgerAccount = "";
       }
 
@@ -582,7 +605,7 @@ export const CreateVoucher: React.FC<CreateVoucherProps> = ({
                       }
                       className="w-full px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white focus:ring-2 focus:ring-brand-500/20 outline-none">
                       <option value="">Select Party</option>
-                      {sundryCreditors.map((party) => (
+                      {partyAccounts.map((party) => (
                         <option
                           key={party}
                           value={party}>

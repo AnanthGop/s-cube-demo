@@ -63,10 +63,10 @@ runTest("Cash flow rent bucket has voucher rows and totals", () => {
 runTest("Cash flow travel bucket has voucher rows and totals", () => {
   const rows = buildTravelCashFlowTransactions(travelVouchers, from, to);
   assert.ok(rows.length >= 4);
-  assert.ok(rows.some((row) => row.ref === "EV-202604-SEASIDE"));
-  assert.ok(rows.some((row) => row.ref === "EV-202606-ALPHA"));
+  assert.ok(rows.some((row) => row.ref === "EV-202604-JOHNFINANCE"));
+  assert.ok(rows.some((row) => row.ref === "EV-202604-PRIYATRAVEL"));
   assert.equal(
     rows.reduce((sum, row) => sum + row.amount, 0),
-    67500,
+    69000,
   );
 });

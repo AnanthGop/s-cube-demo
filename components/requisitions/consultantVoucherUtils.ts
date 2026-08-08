@@ -1,3 +1,6 @@
+import { parseScheduleDate } from "./scheduleDateUtils.ts";
+import { resolveFyTds, type TDSRuleItem } from "./tdsSchedule.ts";
+
 export interface ConsultantEntry {
   id?: string;
   vendorName?: string;
@@ -76,22 +79,7 @@ interface MonthlyAccumulator {
   periodEndDate?: string;
 }
 
-const parseDate = (raw: string | undefined): Date | null => {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const d = new Date(`${value}T00:00:00`);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  const match = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (!match) return null;
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]);
-  const d = new Date(year, month - 1, day);
-  if (Number.isNaN(d.getTime())) return null;
-  return d;
-};
+const parseDate = parseScheduleDate;
 
 const monthStart = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), 1);
@@ -294,17 +282,14 @@ export const buildConsultantVoucherNo = (
 export const buildConsultantVoucherSnapshots = (
   consultantRecords: ConsultantEntry[],
   financialYears: FinancialYearItem[],
-  tdsAccountMappings: ConsultantTdsAccountMapping[] = [],
+  // Kept for the account-label lookup in the page; TDS rate/threshold now come
+  // from the per-FY admin_tds rules via resolveFyTds.
+  _tdsAccountMappings: ConsultantTdsAccountMapping[] = [],
+  tdsRules: TDSRuleItem[] = [],
 ): ConsultantVoucherSnapshot[] => {
   const activeYears = financialYears.filter(isActiveFinancialYear);
   const activeEntries = consultantRecords.filter(isActiveConsultantEntry);
   const consultantMap = new Map<string, ConsultantEntry[]>();
-  const mappedTdsPercent =
-    tdsAccountMappings.reduce<number | null>((selectedRate, item) => {
-      if (selectedRate !== null) return selectedRate;
-      const rate = Number(item?.rate || 0);
-      return Number.isFinite(rate) && rate > 0 ? rate : null;
-    }, null) || 0;
 
   activeEntries.forEach((entry) => {
     const consultantName = String(entry.vendorName || "").trim();
@@ -381,6 +366,20 @@ export const buildConsultantVoucherSnapshots = (
             };
           });
 
+          const fyTotal = roundAmount(
+            monthlyBase.reduce((acc, row) => acc + row.amount, 0),
+          );
+          // Per-FY rule: TDS applies for the whole FY only if this FY's total
+          // crosses the 194J threshold. Rate = the consultant record's own
+          // tdsPercent when set, else the FY rule / statutory default.
+          const tds = resolveFyTds({
+            fyName: String(fy.name || ""),
+            fyTotal,
+            section: "194J",
+            recordRate: Number(entries[0]?.tdsPercent),
+            tdsRules,
+          });
+
           const monthlyDetails = monthlyBase.map((row) => {
             const voucherNumbers =
               row.amount > 0 ?
@@ -397,14 +396,14 @@ export const buildConsultantVoucherSnapshots = (
                   ),
                 }
               : {};
-            if (!mappedTdsPercent || row.amount <= 0) {
+            if (!tds.applies || row.amount <= 0) {
               return { ...row, ...voucherNumbers };
             }
             const tdsBase =
               Number.isFinite(row.grossAmount) && row.grossAmount > 0 ?
                 row.grossAmount
               : row.amount;
-            const tdsAmount = roundAmount((tdsBase * mappedTdsPercent) / 100);
+            const tdsAmount = roundAmount((tdsBase * tds.rate) / 100);
             return {
               ...row,
               ...voucherNumbers,

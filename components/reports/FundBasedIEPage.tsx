@@ -123,7 +123,7 @@ const FundBasedIEPage: React.FC = () => {
     },
     {
       key: "localFund",
-      label: "Local Fund",
+      label: "Unrestricted Fund",
       align: "right",
       format: "currency",
       width: "15%",

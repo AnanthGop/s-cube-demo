@@ -8,6 +8,10 @@ const os = require("os");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const { extractTextFromUploadedFile } = require("./llm-file-context.cjs");
+const {
+  normalizeGrantData,
+  grantInstruction,
+} = require("./services/extraction/extractionShared.cjs");
 
 require("dotenv").config();
 
@@ -15,7 +19,7 @@ const app = express();
 const PORT = Number(process.env.OLLAMA_EXTRACTOR_PORT || 3002);
 const OLLAMA_BASE_URL =
   process.env.OLLAMA_BASE_URL?.trim() || "http://127.0.0.1:11434";
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL?.trim() || "llama3.1:8b";
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL?.trim() || "qwen2.5-coder:14b";
 const OLLAMA_TIMEOUT_MS = Number(process.env.OLLAMA_TIMEOUT_MS || 90000);
 const OLLAMA_TEST_MAX_CHARS = Number(
   process.env.OLLAMA_TEST_MAX_CHARS || 30000,
@@ -443,6 +447,7 @@ app.post(
         "- Use YYYY-MM-DD for dates when possible.",
         "- Use Y/N for autoPosting when inferable, else null.",
         "- Use number for grossAmount and gstPercent.",
+        "- Indian numbering: amounts may use lakh/crore grouping like \"2,50,00,000\", or words like \"Two Crore Fifty Lakh\". Remove commas and currency symbols and keep the exact digits: \"2,50,00,000\" -> 25000000, \"75,00,000\" -> 7500000 (1 crore = 10000000, 1 lakh = 100000). Do not rescale or drop digits.",
         "- Use null for missing values.",
         "",
         "PDF TEXT:",
@@ -478,6 +483,97 @@ app.post(
       return res.json({
         ...normalized,
         __extractionSource: "server.ollama.cjs:extract-consultant-data-ollama",
+        __model: OLLAMA_MODEL,
+        __extractionMethod: extractionMethod,
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error: "Failed to extract data from attachment",
+        details: error?.message || "Unknown error",
+      });
+    }
+  },
+);
+
+app.post(
+  "/api/extract-grant-data-ollama",
+  upload.single("pdf"),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: "No file uploaded" });
+      }
+
+      if (
+        req.file.mimetype !== "application/pdf" &&
+        !String(req.file.originalname || "")
+          .toLowerCase()
+          .endsWith(".pdf")
+      ) {
+        return res.status(400).json({
+          error: "Only PDF attachments are supported in Ollama extractor",
+        });
+      }
+
+      let pdfText = String(
+        await extractPdfTextFromBuffer(req.file.buffer),
+      ).trim();
+      let extractionMethod = "embedded_pdf_text";
+      if (!pdfText) {
+        const ocrResult = await extractPdfTextWithOcrTools(req.file.buffer);
+        if (ocrResult.text) {
+          pdfText = ocrResult.text;
+          extractionMethod = ocrResult.method || "ocr";
+        } else if (ocrResult.missingTools.length > 0) {
+          return res.status(422).json({
+            error:
+              "No readable text found in PDF and OCR fallback tools are not installed.",
+            details:
+              `Install missing tools: ${ocrResult.missingTools.join(", ")}. ` +
+              "Then restart server.ollama.cjs.",
+          });
+        } else {
+          return res.status(422).json({
+            error: "No readable text found in PDF. Try OCR-enabled PDF.",
+          });
+        }
+      }
+
+      const clippedText = pdfText.slice(0, 60000);
+
+      // Reuse the exact grant instruction the cloud extractors use, so Ollama
+      // returns the same 10-key shape AddGrantPage expects.
+      const prompt = [grantInstruction, "", "PDF TEXT:", clippedText].join("\n");
+
+      const ollamaResponse = await fetch(`${OLLAMA_BASE_URL}/api/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: OLLAMA_MODEL,
+          prompt,
+          stream: false,
+          format: "json",
+          options: {
+            temperature: 0.1,
+          },
+        }),
+      });
+
+      if (!ollamaResponse.ok) {
+        const details = await ollamaResponse.text();
+        return res.status(502).json({
+          error: "Ollama request failed",
+          details: details || `HTTP ${ollamaResponse.status}`,
+        });
+      }
+
+      const payload = await ollamaResponse.json();
+      const parsed = parseModelJson(payload?.response);
+      const normalized = normalizeGrantData(parsed);
+
+      return res.json({
+        ...normalized,
+        __extractionSource: "server.ollama.cjs:extract-grant-data-ollama",
         __model: OLLAMA_MODEL,
         __extractionMethod: extractionMethod,
       });

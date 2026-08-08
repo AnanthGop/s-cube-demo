@@ -305,7 +305,7 @@ export const CashFlowPage: React.FC<CashFlowPageProps> = ({
           className={`bg-${themeColor} px-8 py-5 flex items-center justify-between text-white shrink-0`}>
           <div>
             <h2 className="text-xl font-extrabold tracking-tight">
-              Cash Flow Summary
+              Receipts and Payments
             </h2>
             <p className="text-white/70 text-xs font-medium mt-0.5">
               Hierarchical analysis of inflows and outflows

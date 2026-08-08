@@ -120,6 +120,8 @@ interface ConsultantVouchersPageProps {
   financialYears: FinancialYearItem[];
   vouchersData: ConsultantVoucherSnapshot[];
   tdsAccountMappings?: TdsAccountMapping[];
+  /** admin_tds rules — supply the per-FY 194J threshold/rate for TDS. */
+  tdsRules?: any[];
   journalVoucherMappings?: ConsultantMapping[];
   onUpdateVouchersData: (
     nextData: ConsultantVoucherSnapshot[],
@@ -134,6 +136,7 @@ export const ConsultantVouchersPage: React.FC<ConsultantVouchersPageProps> = ({
   financialYears,
   vouchersData,
   tdsAccountMappings = [],
+  tdsRules = [],
   journalVoucherMappings = [],
   onUpdateVouchersData,
   refreshKey = 0,
@@ -177,9 +180,16 @@ export const ConsultantVouchersPage: React.FC<ConsultantVouchersPageProps> = ({
       records: consultantRecords,
       fy: financialYears,
       tds: tdsAccountMappings,
+      tdsRules,
       refresh: refreshKey,
     });
-  }, [consultantRecords, financialYears, tdsAccountMappings, refreshKey]);
+  }, [
+    consultantRecords,
+    financialYears,
+    tdsAccountMappings,
+    tdsRules,
+    refreshKey,
+  ]);
 
   const lastSourceSignatureRef = useRef<string>("");
   const lastSavedSignatureRef = useRef<string>(JSON.stringify(vouchersData));
@@ -191,6 +201,7 @@ export const ConsultantVouchersPage: React.FC<ConsultantVouchersPageProps> = ({
       consultantRecords,
       financialYears,
       tdsAccountMappings as ConsultantTdsAccountMapping[],
+      tdsRules,
     );
     lastSourceSignatureRef.current = sourceDataSignature;
 
@@ -202,6 +213,7 @@ export const ConsultantVouchersPage: React.FC<ConsultantVouchersPageProps> = ({
     consultantRecords,
     financialYears,
     tdsAccountMappings,
+    tdsRules,
   ]);
 
   // Save to persistence only when source data changes

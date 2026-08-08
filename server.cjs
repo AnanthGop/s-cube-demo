@@ -4,6 +4,12 @@ const path = require("path");
 const cors = require("cors");
 const multer = require("multer");
 require("dotenv").config();
+const {
+  extractGrant,
+  extractConsultant,
+  providerHasKey,
+  configuredProviders,
+} = require("./services/extraction/extractors.cjs");
 
 const app = express();
 const PORT = 3001; // Port dedicated to S3 Backend
@@ -79,14 +85,52 @@ app.use("/api/data", (req, res) => {
   res.status(405).json({ error: "Method not allowed" });
 });
 
-// Grant attachment extraction endpoint
-app.post("/api/extract-grant-data", upload.single("pdf"), async (req, res) => {
-  return extractionDisabled(res, "Grant attachment extraction");
-});
-
-const handleConsultantExtraction = async (req, res) => {
-  return extractionDisabled(res, "Consultant attachment extraction");
+// Resolve the LLM provider from the request (query or body); default to Claude.
+const resolveProvider = (req) => {
+  const raw = String(req.query?.provider || req.body?.provider || "claude")
+    .trim()
+    .toLowerCase();
+  return raw === "openai" ? "openai" : "claude";
 };
+
+const keyEnvName = (provider) =>
+  provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+
+// Shared guards + error handling for the extraction endpoints.
+const runExtraction = async (req, res, label, extractor) => {
+  const provider = resolveProvider(req);
+  if (!req.file) {
+    return res
+      .status(400)
+      .json({ error: "No file uploaded", details: "Attach a PDF file." });
+  }
+  if (!providerHasKey(provider)) {
+    return res.status(501).json({
+      error: `${provider} extraction is not configured`,
+      details: `Set ${keyEnvName(provider)} in .env and restart the backend (npm run dev:backend).`,
+    });
+  }
+  try {
+    const data = await extractor({ file: req.file, provider });
+    console.log(`[${label}] provider=${provider} ok`);
+    return res.json(data);
+  } catch (err) {
+    // Log the message only — never the key or full request.
+    console.error(`[${label}] provider=${provider} failed:`, err?.message || err);
+    return res.status(502).json({
+      error: `${label} failed`,
+      details: String(err?.message || err),
+    });
+  }
+};
+
+// Grant attachment extraction endpoint
+app.post("/api/extract-grant-data", upload.single("pdf"), (req, res) =>
+  runExtraction(req, res, "Grant extraction", extractGrant),
+);
+
+const handleConsultantExtraction = (req, res) =>
+  runExtraction(req, res, "Consultant extraction", extractConsultant);
 
 // Consultant attachment extraction endpoints (legacy + v2)
 app.post("/api/extract-consultant-data", upload.single("pdf"), handleConsultantExtraction);
@@ -114,6 +158,11 @@ app.get("/api/health", (req, res) => {
     storage: DATA_DIR,
     timestamp: new Date().toISOString(),
   });
+});
+
+// Which AI providers are configured (presence of keys only — never the values).
+app.get("/api/ai-status", (req, res) => {
+  res.json({ providers: configuredProviders() });
 });
 
 app.listen(PORT, () => {

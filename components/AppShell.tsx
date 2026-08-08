@@ -90,6 +90,7 @@ import { CashFlowPage } from "./cashflow/CashFlowPage";
 import { BudgetSummaryPage } from "./cashflow/BudgetSummaryPage";
 import { BudgetsPage } from "./cashflow/BudgetsPage";
 import { ForecastsPage } from "./budget/ForecastsPage";
+import { AIAnalyticsPage } from "./budget/AIAnalyticsPage";
 import { BeneficiaryDirectoryPage } from "./beneficiaries/BeneficiaryDirectoryPage";
 import { BatchesPage } from "./beneficiaries/BatchesPage";
 import { AllocateFeesPage } from "./beneficiaries/AllocateFeesPage";
@@ -128,6 +129,8 @@ import expenseVoucherCreateSeed from "../json_files/ExpenseVoucher/create.json";
 import expenseVoucherApproveSeed from "../json_files/ExpenseVoucher/approve.json";
 import bankVoucherCreateSeed from "../json_files/BankVoucher/create.json";
 import bankVoucherApproveSeed from "../json_files/BankVoucher/approve.json";
+import { mintVoucherNo, idsOf } from "../src/services/voucherNumber";
+import { buildVoucherFromReviewRow } from "../src/services/voucherFromRequisition";
 
 // Financial Reports Components
 import BalanceSheetPage from "./reports/BalanceSheetPage";
@@ -155,6 +158,16 @@ import {
   NAV_LOCAL_KEY,
   NAV_SESSION_KEY,
 } from "../src/appNavigation";
+import { InvestmentsShell } from "./investments/InvestmentsShell";
+import { emptyFinancialReportsData } from "./investments/types";
+import {
+  getInvestmentSidebarActiveItem,
+  INVESTMENT_ALLOWED_SUBTABS,
+  INVESTMENT_VISIBLE_MENU_ITEMS,
+} from "./appShellInvestmentNavigation";
+import institutionsSeed from "../json_files/investments/institutions.json";
+import fixedDepositsSeed from "../json_files/investments/fixed_deposits.json";
+import interestScheduleSeed from "../json_files/investments/interest_schedule.json";
 
 interface AppShellProps {
   user: string | null;
@@ -690,6 +703,10 @@ const INITIAL_DEFAULTS = {
   recon_entries: [],
   cash_flow: [],
   payroll_budget: [],
+  investments_institutions: institutionsSeed,
+  investments_fixed_deposits: fixedDepositsSeed,
+  investments_interest_schedule: interestScheduleSeed,
+  investments_financial_reports: emptyFinancialReportsData(),
   "procure/data": {
     vendors: [],
     requisitions: [],
@@ -1562,13 +1579,229 @@ export const AppShell: React.FC<AppShellProps> = ({
     ],
   );
 
-  const handleSaveReviewSnapshot = useCallback(
+  // Single write-through point for the approval queue. Every mutation that
+  // changes a review_approve row (approve, create voucher, reject, reset, edit)
+  // must go through here so the queue never drifts from live state.
+  const persistReviewRows = useCallback(
     (rows: any[]) => {
       saveToPersistence("Requisitions/review_approve", rows);
+    },
+    [saveToPersistence],
+  );
+
+  const handleSaveReviewSnapshot = useCallback(
+    (rows: any[]) => {
+      persistReviewRows(rows);
       // Optional: show a success message to user
       console.log(`✓ Saved ${rows.length} review requisitions to snapshot`);
     },
-    [saveToPersistence],
+    [persistReviewRows],
+  );
+
+  // Atomic, multi-key state mutation derived from the latest `prev` state.
+  // Using a functional updater keeps cumulative updates correct even when the
+  // same handler is called repeatedly in a synchronous loop (e.g. bulk-create),
+  // and mirrors saveToPersistence's local-mode localStorage write.
+  const applyStateChange = useCallback(
+    (mutate: (prev: any) => any, touchedKeys: string[] = []) => {
+      setAppState((prev: any = {}) => {
+        const next = mutate(prev);
+        if (!next || next === prev) return prev;
+        if (persistenceMode === "local") {
+          localStorage.setItem("s3_erp_local_state", JSON.stringify(next));
+        }
+        // Keep the persistence signature cache consistent for the keys we changed
+        // so later saveToPersistence calls don't wrongly skip a write.
+        for (const key of touchedKeys) {
+          try {
+            persistenceSignatureCache[key] = JSON.stringify(next[key] ?? null);
+          } catch {
+            persistenceSignatureCache[key] = "";
+          }
+        }
+        return next;
+      });
+    },
+    [persistenceMode],
+  );
+
+  // Create an expense voucher from an approved requisition (review_approve) row:
+  // append the canonical voucher to the ExpenseVoucher/create ledger and flip the
+  // queue row's flag + link. Optionally chain a payment (bank) voucher.
+  const handleCreateExpenseVoucher = useCallback(
+    (
+      reqId: string,
+      _sourceType: string,
+      options?: { createPaymentVoucher?: boolean; remarks?: string },
+    ) => {
+      applyStateChange(
+        (prev) => {
+          const rows: any[] = prev["Requisitions/review_approve"] || [];
+          const row = rows.find((r) => r.reqId === reqId);
+          if (!row) return prev;
+
+          const expLedger: any[] = prev["ExpenseVoucher/create"] || [];
+          const evId = mintVoucherNo("EV", row.date, idsOf(expLedger));
+          const expenseVoucher = buildVoucherFromReviewRow(row, "Expense", evId);
+
+          let next: any = {
+            ...prev,
+            "ExpenseVoucher/create": [...expLedger, expenseVoucher],
+            "Requisitions/review_approve": rows.map((r) =>
+              r.reqId === reqId
+                ? { ...r, expenseVoucherCreated: "Y", expId: evId }
+                : r,
+            ),
+          };
+
+          if (options?.createPaymentVoucher) {
+            const bankLedger: any[] = next["BankVoucher/create"] || [];
+            const pvId = mintVoucherNo("PV", row.date, idsOf(bankLedger));
+            const paymentVoucher = buildVoucherFromReviewRow(
+              row,
+              "Bank",
+              pvId,
+              evId,
+            );
+            next = {
+              ...next,
+              "BankVoucher/create": [...bankLedger, paymentVoucher],
+              "Requisitions/review_approve": next[
+                "Requisitions/review_approve"
+              ].map((r: any) =>
+                r.reqId === reqId
+                  ? { ...r, paymentVoucherCreated: "Y", pvId }
+                  : r,
+              ),
+            };
+          }
+
+          return next;
+        },
+        [
+          "ExpenseVoucher/create",
+          "BankVoucher/create",
+          "Requisitions/review_approve",
+        ],
+      );
+    },
+    [applyStateChange],
+  );
+
+  // Create a payment (bank) voucher for a row whose expense voucher already exists.
+  const handleCreatePaymentVoucher = useCallback(
+    (reqId: string) => {
+      applyStateChange(
+        (prev) => {
+          const rows: any[] = prev["Requisitions/review_approve"] || [];
+          const row = rows.find((r) => r.reqId === reqId);
+          if (!row) return prev;
+
+          const bankLedger: any[] = prev["BankVoucher/create"] || [];
+          const pvId = mintVoucherNo("PV", row.date, idsOf(bankLedger));
+          const paymentVoucher = buildVoucherFromReviewRow(
+            row,
+            "Bank",
+            pvId,
+            row.expId,
+          );
+
+          return {
+            ...prev,
+            "BankVoucher/create": [...bankLedger, paymentVoucher],
+            "Requisitions/review_approve": rows.map((r) =>
+              r.reqId === reqId
+                ? { ...r, paymentVoucherCreated: "Y", pvId }
+                : r,
+            ),
+          };
+        },
+        ["BankVoucher/create", "Requisitions/review_approve"],
+      );
+    },
+    [applyStateChange],
+  );
+
+  const handleRejectVoucher = useCallback(
+    (reqId: string, remarks: string) => {
+      applyStateChange(
+        (prev) => {
+          const rows: any[] = prev["Requisitions/review_approve"] || [];
+          if (!rows.some((r) => r.reqId === reqId)) return prev;
+          return {
+            ...prev,
+            "Requisitions/review_approve": rows.map((r) =>
+              r.reqId === reqId
+                ? { ...r, status: "Rejected", rejectRemarks: remarks }
+                : r,
+            ),
+          };
+        },
+        ["Requisitions/review_approve"],
+      );
+    },
+    [applyStateChange],
+  );
+
+  // Reset an approved row back to "needs voucher": clear the created flags and
+  // remove the linked voucher rows from the ledgers.
+  const handleResetVoucher = useCallback(
+    (reqId: string) => {
+      applyStateChange(
+        (prev) => {
+          const rows: any[] = prev["Requisitions/review_approve"] || [];
+          const row = rows.find((r) => r.reqId === reqId);
+          if (!row) return prev;
+          const expId = row.expId;
+          const pvId = row.pvId;
+          return {
+            ...prev,
+            "ExpenseVoucher/create": (prev["ExpenseVoucher/create"] || []).filter(
+              (v: any) => !expId || v.id !== expId,
+            ),
+            "BankVoucher/create": (prev["BankVoucher/create"] || []).filter(
+              (v: any) => !pvId || v.id !== pvId,
+            ),
+            "Requisitions/review_approve": rows.map((r) =>
+              r.reqId === reqId
+                ? {
+                    ...r,
+                    expenseVoucherCreated: "-",
+                    paymentVoucherCreated: "-",
+                    expId: "-",
+                    pvId: undefined,
+                  }
+                : r,
+            ),
+          };
+        },
+        [
+          "ExpenseVoucher/create",
+          "BankVoucher/create",
+          "Requisitions/review_approve",
+        ],
+      );
+    },
+    [applyStateChange],
+  );
+
+  const handleEditVoucher = useCallback(
+    (reqId: string, updatedRow: any) => {
+      applyStateChange(
+        (prev) => {
+          const rows: any[] = prev["Requisitions/review_approve"] || [];
+          if (!rows.some((r) => r.reqId === reqId)) return prev;
+          return {
+            ...prev,
+            "Requisitions/review_approve": rows.map((r) =>
+              r.reqId === reqId ? { ...r, ...updatedRow } : r,
+            ),
+          };
+        },
+        ["Requisitions/review_approve"],
+      );
+    },
+    [applyStateChange],
   );
 
   // Memoize consultant data arrays to prevent unnecessary re-renders
@@ -1724,11 +1957,11 @@ export const AppShell: React.FC<AppShellProps> = ({
 
     const tabDefaults: Record<string, string> = {
       ADMIN: "User Master",
-      ACCOUNTING: "Cash Flow Summary",
+      ACCOUNTING: "Receipts and Payments",
       BUDGET: "Budget Allocation",
       GRANTS: "Grant Master",
       FIXED_ASSETS: "Asset Purchases",
-      INVESTMENTS: "Investment Portfolio",
+      INVESTMENTS: "FD Master",
       PROCUREMENT: "Vendor Empanelment",
       DONOR_MGMT: "Donor Database",
       HRMS: "Employee Directory",
@@ -1752,7 +1985,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         "Data Backup/JSON",
       ],
       ACCOUNTING: [
-        "Cash Flow Summary",
+        "Receipts and Payments",
         "Create Expense Voucher",
         "Approve Expense Vouchers",
         "Create Bank Voucher",
@@ -1766,7 +1999,12 @@ export const AppShell: React.FC<AppShellProps> = ({
         "Upload Bank Entries",
         "Map Bank Entries",
       ],
-      BUDGET: ["Budget Allocation", "Variance Analysis", "Forecasts"],
+      BUDGET: [
+        "Budget Allocation",
+        "Variance Analysis",
+        "Forecasts",
+        "AI Analytics",
+      ],
       GRANTS: ["Grant Master", "Grant Allocation"],
       FIXED_ASSETS: [
         "Asset Register",
@@ -1776,11 +2014,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         "Depreciation",
         "Maintenance",
       ],
-      INVESTMENTS: [
-        "Investment Portfolio",
-        "Market Valuation",
-        "Income Tracking",
-      ],
+      INVESTMENTS: INVESTMENT_ALLOWED_SUBTABS,
       PROCUREMENT: PROCUREMENT_MENU_ITEMS,
       DONOR_MGMT: [
         "Donor Database",
@@ -1971,7 +2205,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         {
           title: "Cash Flow & Budget",
           icon: TrendingUp,
-          items: ["Cash Flow Summary"],
+          items: ["Receipts and Payments"],
         },
       ];
 
@@ -2200,7 +2434,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
 
     const simpleMenuMap: Record<string, string[]> = {
-      BUDGET: ["Budget Allocation", "Variance Analysis", "Forecasts"],
+      BUDGET: [
+        "Budget Allocation",
+        "Variance Analysis",
+        "Forecasts",
+        "AI Analytics",
+      ],
       GRANTS: ["Grant Master", "Grant Allocation"],
       FIXED_ASSETS: [
         "Asset Register",
@@ -2210,11 +2449,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         "Depreciation",
         "Maintenance",
       ],
-      INVESTMENTS: [
-        "Investment Portfolio",
-        "Market Valuation",
-        "Income Tracking",
-      ],
+      INVESTMENTS: INVESTMENT_VISIBLE_MENU_ITEMS,
       PROCUREMENT: PROCUREMENT_MENU_ITEMS,
       HRMS: ["Employee Directory", "Attendance", "Payroll"],
       DONOR_MGMT: [
@@ -2241,17 +2476,29 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="px-4 mb-2 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
           Navigation
         </div>
-        {currentSubMenu.map((sub) => (
-          <button
-            key={sub}
-            onClick={() => {
-              setActiveSubTab(sub);
-              setIsAdminCreating(false);
-            }}
-            className={`w-full text-left rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${activeSubTab === sub ? "bg-brand-600 text-white shadow-md" : "text-slate-600 dark:text-slate-400 hover:bg-brand-500/10"}`}>
-            {isSidebarCollapsed ? sub.charAt(0) : sub}
-          </button>
-        ))}
+        {currentSubMenu.map((sub) => {
+          const activeSidebarItem =
+            activeTab === "INVESTMENTS" ?
+              getInvestmentSidebarActiveItem(activeSubTab)
+            : activeSubTab;
+          const isActiveSubMenuItem = activeSidebarItem === sub;
+
+          return (
+            <button
+              key={sub}
+              onClick={() => {
+                setActiveSubTab(sub);
+                setIsAdminCreating(false);
+              }}
+              title={sub}
+              aria-label={sub}
+              className={`w-full rounded-xl py-2.5 text-xs font-bold transition-all flex items-center ${isSidebarCollapsed ? "justify-center px-2" : "text-left px-4"} ${isActiveSubMenuItem ? "bg-brand-600 text-white shadow-md" : "text-slate-600 dark:text-slate-400 hover:bg-brand-500/10"}`}>
+              <span className={isSidebarCollapsed ? "" : "min-w-0 truncate"}>
+                {isSidebarCollapsed ? sub.charAt(0) : sub}
+              </span>
+            </button>
+          );
+        })}
       </div>
     );
   };
@@ -2599,6 +2846,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               consultantRecords={consultantRecords}
               financialYears={consultantFinancialYears}
               tdsAccountMappings={consultantTdsAccountMappings}
+              tdsRules={appState.admin_tds || []}
               vouchersData={consultantVouchersData}
               journalVoucherMappings={consultantJournalVoucherMappings}
               onUpdateVouchersData={handleUpdateConsultantVouchers}
@@ -2899,12 +3147,10 @@ export const AppShell: React.FC<AppShellProps> = ({
             consultantData={consultantRecords}
             rentData={rentRecords}
             travelData={travelRecords}
-            onCreateExpenseVoucher={(reqId, sourceType) => {
-              console.log(
-                `Creating expense voucher for ${reqId} (${sourceType})`,
-              );
-              // TODO: Implement expense voucher creation logic
-            }}
+            onCreateExpenseVoucher={handleCreateExpenseVoucher}
+            onRejectVoucher={handleRejectVoucher}
+            onResetVoucher={handleResetVoucher}
+            onEditVoucher={handleEditVoucher}
           />
         );
       if (activeSubTab === "Payment Integration Status")
@@ -2918,19 +3164,18 @@ export const AppShell: React.FC<AppShellProps> = ({
             rentData={rentRecords}
             travelData={travelRecords}
             chartOfAccounts={appState.chart_of_accounts || []}
-            onCreatePaymentVoucher={(reqId, sourceType) => {
-              console.log(
-                `Creating payment voucher for ${reqId} (${sourceType})`,
-              );
-              // TODO: Implement payment voucher creation logic
-            }}
+            onCreatePaymentVoucher={(reqId) =>
+              handleCreatePaymentVoucher(reqId)
+            }
+            onRejectVoucher={handleRejectVoucher}
+            onResetVoucher={handleResetVoucher}
           />
         );
       if (activeSubTab === "Upload Bank Entries")
         return <UploadEntries themeColor={theme} />;
       if (activeSubTab === "Map Bank Entries")
         return <MapEntries themeColor={theme} />;
-      if (activeSubTab === "Cash Flow Summary")
+      if (activeSubTab === "Receipts and Payments")
         return (
           <CashFlowPage
             themeColor={theme}
@@ -3290,6 +3535,13 @@ export const AppShell: React.FC<AppShellProps> = ({
             users={appState.admin_user || []}
           />
         );
+      if (activeSubTab === "AI Analytics")
+        return (
+          <AIAnalyticsPage
+            themeColor={theme}
+            users={appState.admin_user || []}
+          />
+        );
 
       return (
         <div className="p-20 text-center text-slate-400 font-bold uppercase tracking-widest">
@@ -3431,6 +3683,43 @@ export const AppShell: React.FC<AppShellProps> = ({
         );
       if (activeSubTab === "Test LLMs")
         return <TestLlmsPage themeColor={theme} />;
+    }
+    if (activeTab === "INVESTMENTS") {
+      return (
+        <InvestmentsShell
+          activeSubTab={activeSubTab}
+          fds={appState.investments_fixed_deposits || []}
+          institutions={appState.investments_institutions || []}
+          schedules={appState.investments_interest_schedule || []}
+          financialReports={appState.investments_financial_reports || emptyFinancialReportsData()}
+          fyList={appState.admin_fy || []}
+          tdsRules={appState.admin_tds || []}
+          fundTypes={appState.admin_fund || []}
+          locations={appState.admin_location || []}
+          currentUser={user || "System"}
+          currentUserRole={"Admin"}
+          canApprove={true}
+          canEdit={true}
+          companyHeaders={{}}
+          users={appState.admin_user || []}
+          onUpdateFds={(next) => {
+            setAppState((prev: any) => ({ ...prev, investments_fixed_deposits: next }));
+            saveData("investments_fixed_deposits", next);
+          }}
+          onUpdateInstitutions={(next) => {
+            setAppState((prev: any) => ({ ...prev, investments_institutions: next }));
+            saveData("investments_institutions", next);
+          }}
+          onUpdateSchedules={(next) => {
+            setAppState((prev: any) => ({ ...prev, investments_interest_schedule: next }));
+            saveData("investments_interest_schedule", next);
+          }}
+          onRefreshAfterUpload={async () => {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+          }}
+          onNavigateSubTab={setActiveSubTab}
+        />
+      );
     }
 
     if (activeTab === "PROFILE")
@@ -3587,6 +3876,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 activeSubTab === "Budget Allocation" ||
                 activeSubTab === "Variance Analysis" ||
                 activeSubTab === "Forecasts" ||
+                activeSubTab === "AI Analytics" ||
                 activeSubTab === "Asset Purchases" ||
                 activeSubTab === "Asset Disposal" ||
                 activeSubTab === "Form 10BD & Form 10BE" ||
@@ -3595,7 +3885,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 "max-w-full"
               : (
                 activeTab === "ACCOUNTING" &&
-                (activeSubTab === "Cash Flow Summary" ||
+                (activeSubTab === "Receipts and Payments" ||
                   activeSubTab === "Create Expense Voucher" ||
                   activeSubTab === "Create Bank Voucher")
               ) ?

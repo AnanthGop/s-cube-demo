@@ -11,6 +11,15 @@ export default defineConfig(({ mode }) => {
       port: 5178,
       host: "0.0.0.0",
       strictPort: false, // Auto-increment if port is busy
+      // Dev-only: forward the relative /api/* calls (AI extraction) to the
+      // local backend. This has no effect on the GitHub Pages build (no dev
+      // server there), which is exactly why the feature stays local-only.
+      proxy: {
+        "/api": {
+          target: "http://localhost:3001",
+          changeOrigin: true,
+        },
+      },
     },
     plugins: [react(), tailwindcss()],
     define: {

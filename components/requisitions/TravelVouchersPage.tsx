@@ -9,6 +9,7 @@ import type {
 import {
   buildTravelVoucherNo,
   buildTravelVoucherSnapshots,
+  mergeTravelApprovalFlags,
   normalizeTravelEmployeeMappings,
 } from "./travelVoucherUtils";
 
@@ -94,7 +95,8 @@ export const TravelVouchersPage: React.FC<TravelVouchersPageProps> = ({
     const computed = buildTravelVoucherSnapshots(travelRecords, financialYears);
     lastSourceSignatureRef.current = sourceDataSignature;
 
-    return computed;
+    // Preserve any approval/voucher-created flags already persisted
+    return mergeTravelApprovalFlags(computed, vouchersData);
   }, [sourceDataSignature, vouchersData, travelRecords, financialYears]);
 
   // Save to persistence only when source data changes
@@ -314,7 +316,10 @@ export const TravelVouchersPage: React.FC<TravelVouchersPageProps> = ({
                         INR {item.amount.toLocaleString()}
                       </td>
                       <td className="px-4 py-3 text-xs font-semibold">
-                        {isPastMonth(item.monthKey) && item.amount > 0 ?
+                        {(isPastMonth(item.monthKey) ||
+                          item.approved === "Y" ||
+                          item.expenseVoucherCreated === "Y") &&
+                        item.amount > 0 ?
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() =>
@@ -339,7 +344,10 @@ export const TravelVouchersPage: React.FC<TravelVouchersPageProps> = ({
                           : <span className="text-slate-400">-</span>}
                       </td>
                       <td className="px-4 py-3 text-xs font-semibold">
-                        {isPastMonth(item.monthKey) && item.amount > 0 ?
+                        {(isPastMonth(item.monthKey) ||
+                          item.approved === "Y" ||
+                          item.expenseVoucherCreated === "Y") &&
+                        item.amount > 0 ?
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() =>

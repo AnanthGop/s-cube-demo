@@ -348,10 +348,17 @@ export const buildReviewRequisitionRows = ({
               clean(rec?.vendorName).toLowerCase() ===
               consultantName.toLowerCase(),
           ) || null;
-        const mapped =
+        // Prefer the signatory's user→project mapping; if that yields nothing,
+        // fall back to the consultant's office location — the same resolution
+        // Rent uses via `centre` (e.g. "Mumbai Office" → "Solar Grid 1").
+        const fromSignatory =
           linkedRecord && clean(linkedRecord?.agreementSignedBy) ?
             resolveFromUser(linkedRecord?.agreementSignedBy)
           : { project: "-", fund: "-", grant: "-", functionName: "-" };
+        const mapped =
+          fromSignatory.project !== "-" ?
+            fromSignatory
+          : resolveFromLocation(linkedRecord?.location);
         const reqId = `CON-${monthKey.replace("-", "")}-${String(consultantSeq).padStart(3, "0")}`;
         consultantSeq += 1;
         rows.push({
@@ -433,6 +440,9 @@ export const buildReviewRequisitionRows = ({
     const amount =
       Number(entry?.totalAmount || 0) ||
       Number(entry?.travelAmount || 0) + Number(entry?.perDiemAmount || 0);
+    // Skip zero-value travel rows so they don't leak into the approval queue
+    // (matches the consultant/rent loops above).
+    if (!Number.isFinite(amount) || amount <= 0) return;
     const mapped = resolveFromProject(entry?.projectName);
     const travelExp = expenseByReqId.get(clean(entry?.id));
     const expenseAmount =
@@ -453,7 +463,7 @@ export const buildReviewRequisitionRows = ({
       fund: mapped.fund,
       grant: mapped.grant,
       functionName: mapped.functionName,
-      amount: Number.isFinite(amount) ? amount : 0,
+      amount,
       lcFcra: amount > 20000 ? "FCRA" : "LC",
       status,
       expenseVoucherCreated:
